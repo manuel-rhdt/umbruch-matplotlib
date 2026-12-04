@@ -1,7 +1,5 @@
 # umbruch-matplotlib
 
-*Umbruch* (OOM-brookh) is German for page makeup, and also for upheaval.
-
 A Matplotlib backend that draws figures as SVG and renders them to PDF with
 [umbruch](https://github.com/manuel-rhdt/umbruch). Text and math are laid out by umbruch:
 labels may contain rich text (`rich("<i>t</i><sub>0</sub>")`) and `$...$` math is converted to
