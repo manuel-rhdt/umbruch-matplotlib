@@ -28,12 +28,13 @@ pixels in total (the raster backend's limit) is an error.
 
 ### In Jupyter
 
-There is no interactive canvas, so `plt.show()` cannot open a window: it hands the open figures to
-IPython, which prints them through this backend's own `print_png`, so a notebook shows the engine's
-raster of the figure rather than an Agg preview. Run `%matplotlib inline` once: IPython then
-registers its figure formatter, a figure as the last expression of a cell is displayed, and a cell
-that only draws (`plt.plot(...)`) flushes the figure at its end. Without any `%matplotlib` there is
-nothing that displays figures at all — that is IPython's rule, not the backend's.
+There is no interactive canvas, so a figure is shown by rendering it: `plt.show()` hands the open
+figures to the notebook's own `show()`, which prints them through this backend's `print_png` (and
+closes them as the notebook is configured to), so a figure is never shown twice. A plotting command
+on its own is enough — the canvas' `draw_idle` tells the notebook that something changed, which is
+what makes it flush the figure at the end of the cell, as with any other backend. Run
+`%matplotlib inline` once to get that: it is what registers the figure formatter. Without any
+`%matplotlib` nothing displays figures at all — IPython's rule, not the backend's.
 
 To keep exploring with a fast backend and render only the final file with umbruch, leave the
 notebook's backend alone and save with `fig.savefig("fig.pdf", backend="module://umbruch_matplotlib")`;

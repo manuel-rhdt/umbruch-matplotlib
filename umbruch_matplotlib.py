@@ -95,6 +95,17 @@ from matplotlib.transforms import Affine2D
 
 log = logging.getLogger(__name__)
 
+#: What umbruch reports about the parse or the PDF and not about the figure: the XML tokenizer's
+#: own note, and PDF/UA conformance (not a goal of a plot).
+_QUIET_WARNINGS = ("stop_parsing for XML5", "PDF/UA")
+
+
+def _report(warnings):
+    """Logs the warnings of a render, minus the ones that are about umbruch itself."""
+    for warning in warnings:
+        if not any(quiet in str(warning) for quiet in _QUIET_WARNINGS):
+            log.warning("umbruch: %s", warning)
+
 XHTML = "http://www.w3.org/1999/xhtml"
 RICH_MARK = "﻿"
 
@@ -469,18 +480,14 @@ class UmbruchServer(UmbruchBridge):
 
     def render(self, svg, width, height):
         rendered = umbruch.HTML(svg, xml=True, server=self.server).render()
-        for w in rendered.warnings:
-            if "PDF/UA" not in str(w):  # not a goal of a plot
-                log.warning("umbruch: %s", w)
+        _report(rendered.warnings)
         return rendered.pdf
 
     def render_png(self, svg, width, height, dpi=96):
         if "png" not in self.capabilities:
             raise umbruch.Error("server", "this umbruch has no PNG output (the `png-output` feature)")
         rendered = umbruch.HTML(svg, xml=True, server=self.server).render_png(dpi=dpi)
-        for w in rendered.warnings:
-            if "PDF/UA" not in str(w):
-                log.warning("umbruch: %s", w)
+        _report(rendered.warnings)
         return rendered.png
 
     def close(self):
@@ -1014,6 +1021,17 @@ class FigureCanvasUmbruch(FigureCanvasSVG):
     def get_default_filetype(self):
         return "pdf"
 
+    def draw_idle(self):
+        """Draws nothing — there is no live canvas — but tells a notebook's inline backend that the
+        figure changed, which is what makes it show the figure at the end of a cell. Pyplot's own
+        ``draw_if_interactive`` calls this, so a plotting command is enough; without it every cell
+        would need an explicit ``plt.show()``."""
+        try:
+            import matplotlib_inline.backend_inline as inline
+        except ImportError:
+            return
+        inline.show._draw_called = True
+
     def _draw_to(self, fh, bridge, bbox_inches_restore, metadata, color_space=None):
         dpi = self.figure.dpi
         self.figure.dpi = 72
@@ -1091,15 +1109,24 @@ def show(*, block=None):
     leaves it to ``FigureManagerBase.pyplot_show``, which warns that the backend is
     non-interactive. IPython's own figure printer calls ``print_figure`` on whatever canvas a
     figure has, so displaying the figure object goes through umbruch already."""
-    from matplotlib._pylab_helpers import Gcf
-    figures = [manager.canvas.figure for manager in Gcf.get_all_fig_managers()]
-    if figures:
+    try:
+        from IPython import get_ipython
+    except ImportError:
+        get_ipython = None
+    if get_ipython is not None and get_ipython() is not None:
         try:
-            from IPython.display import display
+            # The notebook's own show(): displays every open figure (through this canvas'
+            # print_png) and closes them the way it is configured to — so the end-of-cell flush
+            # does not show the same figure a second time.
+            import matplotlib_inline.backend_inline as inline
         except ImportError:
-            display = None
-        if display is not None:
-            for figure in figures:
-                display(figure)
+            inline = None
+        if inline is not None:
+            inline.show(block=block)
             return
+        from IPython.display import display
+        from matplotlib._pylab_helpers import Gcf
+        for manager in Gcf.get_all_fig_managers():
+            display(manager.canvas.figure)
+        return
     FigureManagerBase.pyplot_show(block=block)

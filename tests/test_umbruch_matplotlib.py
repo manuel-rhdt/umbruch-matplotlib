@@ -1,6 +1,7 @@
 """Tests; those that need the real umbruch binary ($UMBRUCH, the package or PATH) are
 skipped without it.  Run with ``pytest tests``."""
 import io
+import logging
 import os
 import re
 import shutil
@@ -756,28 +757,61 @@ def test_rich_text_is_set_in_the_bold_and_italic_faces(real_bridge, tmp_path):
     assert "DejaVuSans-Oblique" in fonts, fonts
 
 
-def test_show_hands_the_figures_to_ipython(monkeypatch):
-    """`plt.show()` cannot open a window here, so in a notebook it must hand the figure to
-    IPython, whose own figure printer renders it through this canvas' print_png."""
+def _fake_ipython(with_shell=True):
+    """A minimal IPython module: matplotlib asks `get_ipython()` and registers its display hooks
+    on the shell, so the fake one has to look like a shell."""
+    import types
+    module = types.ModuleType("IPython")
+    module.version_info = (8, 30, 0)          # (matplotlib reads it while installing its hook)
+    events = types.SimpleNamespace(register=lambda *a, **k: None, unregister=lambda *a, **k: None)
+    shell = types.SimpleNamespace(events=events)
+    module.get_ipython = (lambda: shell) if with_shell else (lambda: None)
+    return module
+
+
+def test_show_uses_the_notebooks_own_show(monkeypatch):
+    plt.close("all")            # (a figure left open by another test would be shown too)
+    """In a notebook `plt.show()` must go through the inline backend's `show()`, which displays
+    every open figure (through this canvas' print_png) and closes them as configured — otherwise
+    the end-of-cell flush would show the same figure twice."""
+    import types
+    calls = []
+    fake_display = types.ModuleType("IPython.display")
+    fake_display.display = lambda figure, **kwargs: calls.append(("display", figure))
+    fake_ipython = _fake_ipython()
+    fake_inline = types.ModuleType("matplotlib_inline.backend_inline")
+    fake_inline.show = lambda **kwargs: calls.append(("inline.show", kwargs))
+    monkeypatch.setitem(sys.modules, "IPython", fake_ipython)
+    monkeypatch.setitem(sys.modules, "IPython.display", fake_display)
+    monkeypatch.setitem(sys.modules, "matplotlib_inline", types.ModuleType("matplotlib_inline"))
+    monkeypatch.setitem(sys.modules, "matplotlib_inline.backend_inline", fake_inline)
+    fig, ax = plt.subplots()
+    ax.plot([0, 1])
+    plt.show()
+    assert calls == [("inline.show", {"block": None})], calls
+
+
+def test_show_displays_the_figures_without_the_inline_backend(monkeypatch):
+    plt.close("all")            # (a figure left open by another test would be shown too)
     import types
     shown = []
     fake_display = types.ModuleType("IPython.display")
     fake_display.display = lambda figure, **kwargs: shown.append(figure)
-    fake_ipython = types.ModuleType("IPython")
-    fake_ipython.get_ipython = lambda: None       # (matplotlib asks for the shell)
-    monkeypatch.setitem(sys.modules, "IPython", fake_ipython)
+    monkeypatch.setitem(sys.modules, "IPython", _fake_ipython())
     monkeypatch.setitem(sys.modules, "IPython.display", fake_display)
+    monkeypatch.setitem(sys.modules, "matplotlib_inline", None)          # (not importable)
+    monkeypatch.setitem(sys.modules, "matplotlib_inline.backend_inline", None)
     fig, ax = plt.subplots()
     ax.plot([0, 1])
     plt.show()
-    assert [f for f in shown] == [fig], shown
+    assert shown == [fig], shown
 
 
 def test_show_without_ipython_is_left_to_matplotlib(monkeypatch):
+    plt.close("all")            # (a figure left open by another test would be shown too)
     """Outside IPython there is nothing to display into, so the call goes to the non-interactive
     backend — which warns where a window could have existed and is silent when headless."""
     monkeypatch.setitem(sys.modules, "IPython", None)          # (not importable)
-    monkeypatch.setitem(sys.modules, "IPython.display", None)
     calls = []
     monkeypatch.setattr(hb.FigureManagerBase, "pyplot_show",
                         classmethod(lambda cls, **kwargs: calls.append(kwargs)))
@@ -785,3 +819,25 @@ def test_show_without_ipython_is_left_to_matplotlib(monkeypatch):
     ax.plot([0, 1])
     plt.show()
     assert calls == [{"block": None}], calls
+
+
+def test_draw_idle_tells_the_inline_backend_that_the_figure_changed(monkeypatch):
+    plt.close("all")            # (a figure left open by another test would be shown too)
+    """A plotting command is enough in a notebook only because pyplot's own
+    draw_if_interactive calls draw_idle, which sets the inline backend's flag."""
+    import types
+    fake_inline = types.ModuleType("matplotlib_inline.backend_inline")
+    fake_inline.show = types.SimpleNamespace(_draw_called=False)
+    monkeypatch.setitem(sys.modules, "matplotlib_inline", types.ModuleType("matplotlib_inline"))
+    monkeypatch.setitem(sys.modules, "matplotlib_inline.backend_inline", fake_inline)
+    fig, ax = plt.subplots()
+    fig.canvas.draw_idle()
+    assert fake_inline.show._draw_called is True
+
+
+def test_warnings_about_umbruch_itself_are_not_logged(caplog):
+    with caplog.at_level(logging.WARNING, logger="umbruch_matplotlib"):
+        hb._report(["stop_parsing for XML5 not implemented, full speed ahead!",
+                    "The document has no `lang`: the PDF does not conform to PDF/UA.",
+                    "something about the document"])
+    assert caplog.messages == ["umbruch: something about the document"], caplog.messages
