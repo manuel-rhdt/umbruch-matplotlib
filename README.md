@@ -60,6 +60,23 @@ Unsupported features raise instead of falling back to Matplotlib's own text rend
 
 Fonts come from Matplotlib: for every text, the font file that `font_manager.findfont` picks (including fonts added with `fontManager.addfont`) is sent to umbruch as an `@font-face` with a `data:` URI, so the PDF uses the face Matplotlib measured, with real italic and bold faces, and nothing depends on umbruch seeing the system's fonts. Styled markup inside a `rich()` string (`<b>`, `<strong>`, `<i>`, `<em>`) is set in the bold and italic faces of the *same* family: when a text has any, the family's bold, italic and bold-italic faces are sent along and all of them carry one `@font-face` family name, which is what CSS font matching needs (it never leaves the first family). The families of the text follow as CSS fallbacks. Measuring sends each face once, as the style sheet that umbruch remembers (`Server.set_stylesheet`, which needs umbruch 0.5.3). The SVG that is rendered to PDF still carries its own `@font-face` rules, because it is the same SVG that `savefig("x.svg")` writes. Variable fonts are drawn in their default instance, and from a `.ttc` only the first face is read.
 
+Setting fonts up is therefore Matplotlib's own business:
+
+```python
+import matplotlib
+from matplotlib import font_manager
+matplotlib.rcParams["font.family"] = "DejaVu Serif"                                # every text
+font_manager.fontManager.addfont("/path/to/MyFont.ttf")                            # a file Matplotlib does not scan
+ax.set_xlabel("mono", fontproperties=FontProperties(fname="/path/to/Mono.ttf"))    # one text
+umbruch_matplotlib.config.math_font = "Cambria Math"                               # a family with a MATH table, or a path
+```
+
+`pdffonts` (or pymupdf's span fonts) then shows exactly the faces that were sent: `DejaVuSerif`,
+`DejaVuSerif-Bold` and `DejaVuSerif-Italic` for the family above, `CambriaMath` for that math font. A
+script that the chosen face lacks falls back to the fonts built into umbruch (Thai →
+`NotoSansThai-Regular`, CJK → Noto CJK, …); only a glyph that no font has is reported as a
+`no font has …` warning, which names the characters.
+
 Tick labels with exponents (`10^3`, `1×10^-4`) are set as text with superscripts in the label font, not as math. Math in `$...$` is converted to MathML and set in STIX Two Math by default. `mathtext.fontset = "cm"` selects Latin Modern Math, and `umbruch_matplotlib.config.math_font` takes the family of any OpenType math font that Matplotlib finds (for example `"Libertinus Math"`, sent to umbruch like the text fonts) or the path of a font file; it needs a font with an OpenType MATH table. Gouraud triangles (`pcolormesh`/`tripcolor` with `shading="gouraud"`) are written as one compact `<g data-umbruch-mesh="gouraud">` element with shared vertices that umbruch paints as a single native shading (an umbruch extension of SVG that nothing else draws; it needs a umbruch that reports `mesh_gouraud`). `config.gouraud = "subdivide"` draws them as flat triangles and `"stock"` uses Matplotlib's gradient emulation, for other renderers, and `"auto"` picks the native mesh when it is possible. A native mesh needs one alpha for the whole mesh (otherwise it raises), and no Gouraud mode works in a wide colour space yet, see below.
 
 ### Wide-gamut colours
