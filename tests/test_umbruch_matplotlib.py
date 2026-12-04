@@ -754,3 +754,34 @@ def test_rich_text_is_set_in_the_bold_and_italic_faces(real_bridge, tmp_path):
     fonts = subprocess.run(["pdffonts", str(path)], capture_output=True, text=True).stdout
     assert "DejaVuSans-Bold" in fonts, fonts
     assert "DejaVuSans-Oblique" in fonts, fonts
+
+
+def test_show_hands_the_figures_to_ipython(monkeypatch):
+    """`plt.show()` cannot open a window here, so in a notebook it must hand the figure to
+    IPython, whose own figure printer renders it through this canvas' print_png."""
+    import types
+    shown = []
+    fake_display = types.ModuleType("IPython.display")
+    fake_display.display = lambda figure, **kwargs: shown.append(figure)
+    fake_ipython = types.ModuleType("IPython")
+    fake_ipython.get_ipython = lambda: None       # (matplotlib asks for the shell)
+    monkeypatch.setitem(sys.modules, "IPython", fake_ipython)
+    monkeypatch.setitem(sys.modules, "IPython.display", fake_display)
+    fig, ax = plt.subplots()
+    ax.plot([0, 1])
+    plt.show()
+    assert [f for f in shown] == [fig], shown
+
+
+def test_show_without_ipython_is_left_to_matplotlib(monkeypatch):
+    """Outside IPython there is nothing to display into, so the call goes to the non-interactive
+    backend — which warns where a window could have existed and is silent when headless."""
+    monkeypatch.setitem(sys.modules, "IPython", None)          # (not importable)
+    monkeypatch.setitem(sys.modules, "IPython.display", None)
+    calls = []
+    monkeypatch.setattr(hb.FigureManagerBase, "pyplot_show",
+                        classmethod(lambda cls, **kwargs: calls.append(kwargs)))
+    fig, ax = plt.subplots()
+    ax.plot([0, 1])
+    plt.show()
+    assert calls == [{"block": None}], calls
