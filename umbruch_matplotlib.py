@@ -457,8 +457,11 @@ class UmbruchServer(UmbruchBridge):
 
     def _send_font_faces(self, chunk):
         """Makes the @font-face rules for *chunk* known to the server (once per face)."""
-        faces = _faces_of((f for _, f in chunk), math=any("<math" in m for m, _ in chunk))
-        new = {f["alias"]: _face_css([f]) for f in faces if f["alias"] not in self._rules}
+        styled = any(_STYLED.search(m) for m, _ in chunk)
+        faces = _faces_of((f for _, f in chunk), math=any("<math" in m for m, _ in chunk),
+                          styled=styled)
+        keys = [(f["alias"], f["weight"], f["style"]) for f in faces]
+        new = {k: _face_css([f]) for k, f in zip(keys, faces) if k not in self._rules}
         if new:
             self._rules.update(new)
             for warning in self.server.set_stylesheet("".join(self._rules.values())):
@@ -501,33 +504,69 @@ def _font_data_uri(path):
 
 @functools.lru_cache(maxsize=None)
 def _face_of(path):
-    """The face Matplotlib found at *path*, as a description for @font-face."""
+    """The face Matplotlib found at *path*, as a description for @font-face.
+
+    The alias is the **family's**, not the file's: CSS font matching stays inside the first
+    family that has the feature at all, so a ``<b>`` or ``<i>`` inside a ``rich()`` string can
+    only find a bold or italic face if it is a face of the same family name.  Faces of one
+    family therefore share the alias and differ in ``weight`` and ``style``."""
     entry = next((e for e in fm.fontManager.ttflist if e.fname == path), None)
-    weight = int(fm.weight_dict.get(entry.weight, entry.weight)) if entry else None
-    ident = f"{path}:{os.path.getmtime(path)}"
-    return {"alias": "mpl-" + hashlib.sha1(ident.encode()).hexdigest()[:12], "path": path,
-            "weight": weight, "style": entry.style if entry else None}
+    if entry is None:  # a file Matplotlib has no entry for: a family of its own
+        ident = f"{path}:{os.path.getmtime(path)}"
+        return {"alias": "mpl-" + hashlib.sha1(ident.encode()).hexdigest()[:12], "path": path,
+                "weight": None, "style": None, "family": None}
+    family = entry.name
+    return {"alias": "mpl-" + hashlib.sha1(family.encode()).hexdigest()[:12], "path": path,
+            "weight": int(fm.weight_dict.get(entry.weight, entry.weight)),
+            "style": entry.style, "family": family}
 
 
 def _face_css(faces):
     return "".join(
         f"@font-face{{font-family:'{f['alias']}';font-weight:{f['weight']};"
         f"font-style:{f['style']};src:url({_font_data_uri(f['path'])})}}"
-        for f in {f["alias"]: f for f in faces}.values())
+        for f in {(f["alias"], f["weight"], f["style"]): f for f in faces}.values())
 
 
-def _faces_of(fonts, math=False):
-    """The faces of *fonts* (those that are files), and of the math font if *math*."""
-    faces = [f["face"] for f in fonts if f.get("face")]
+#: markup that asks for another face of the same family
+_STYLED = re.compile(r"<(b|strong|i|em)[\s>/]", re.IGNORECASE)
+
+
+def _family_faces(face):
+    """*face* and the faces of its family that styled markup can ask for: bold, italic and
+    bold italic, when Matplotlib finds them."""
+    if not face or not face.get("family"):
+        return (face,) if face else ()
+    found = [face]
+    for weight, style in (("bold", "normal"), ("normal", "italic"), ("bold", "italic")):
+        try:
+            path = fm.findfont(fm.FontProperties(family=face["family"], weight=weight, style=style),
+                               fallback_to_default=False)
+        except (ValueError, OSError):
+            continue
+        other = _face_of(path)
+        if other["family"] != face["family"]:
+            continue
+        found.append(other)
+    return tuple(found)
+
+
+def _faces_of(fonts, math=False, styled=False):
+    """The faces of *fonts* (those that are files) — with the bold and italic faces of their
+    families when the text has styled markup — and of the math font if *math*."""
+    faces = []
+    for f in fonts:
+        if f.get("face"):
+            faces.extend(_family_faces(f["face"]) if styled else (f["face"],))
     if math:
         faces.append(_math_font()[1])
     return [f for f in faces if f]
 
 
-def _font_face_css(fonts, math=False):
+def _font_face_css(fonts, math=False, styled=False):
     """@font-face rules (the font files as data: URIs) for the fonts of *fonts*, and for
     the math font if *math* and it is a file."""
-    return _face_css(_faces_of(fonts, math))
+    return _face_css(_faces_of(fonts, math, styled))
 
 
 _MATH_BUNDLED = {"stix two math", "latin modern math"}
@@ -733,6 +772,7 @@ class RendererUmbruch(RendererSVG):
         self.writer.color_space = color_space
         self._fonts = {}
         self._math = False
+        self._styled = False
 
     # -- colors -------------------------------------------------------------
 
@@ -826,6 +866,7 @@ class RendererUmbruch(RendererSVG):
         if font["face"]:
             self._fonts[font["face"]["alias"]] = font
         self._math = self._math or "<math" in markup
+        self._styled = self._styled or bool(_STYLED.search(markup))
         w, h, d = self.bridge.measure(markup, font)
         asc, box_h = self.bridge.ascent(markup, font)
         alpha = gc.get_alpha() if gc.get_forced_alpha() else gc.get_rgb()[3]
@@ -857,7 +898,7 @@ class RendererUmbruch(RendererSVG):
             wr.end("g")
 
     def finalize(self):
-        rules = _font_face_css(self._fonts.values(), math=self._math)
+        rules = _font_face_css(self._fonts.values(), math=self._math, styled=self._styled)
         if rules:
             self.writer.start("style")
             self.writer.data(rules)
