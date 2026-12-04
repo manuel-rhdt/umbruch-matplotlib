@@ -26,6 +26,19 @@ Agg. The page background is the figure's facecolor, so a transparent figure come
 channel. One page per file — a figure is one page — and a `dpi` that needs more than 16.7 million
 pixels in total (the raster backend's limit) is an error.
 
+### In Jupyter
+
+There is no interactive canvas, so `plt.show()` cannot open a window: it hands the open figures to
+IPython, which prints them through this backend's own `print_png`, so a notebook shows the engine's
+raster of the figure rather than an Agg preview. Run `%matplotlib inline` once: IPython then
+registers its figure formatter, a figure as the last expression of a cell is displayed, and a cell
+that only draws (`plt.plot(...)`) flushes the figure at its end. Without any `%matplotlib` there is
+nothing that displays figures at all — that is IPython's rule, not the backend's.
+
+To keep exploring with a fast backend and render only the final file with umbruch, leave the
+notebook's backend alone and save with `fig.savefig("fig.pdf", backend="module://umbruch_matplotlib")`;
+matplotlib hands the figure its Agg canvas back afterwards.
+
 The backend builds on parts of Matplotlib's SVG renderer that are not public API. It is tested with Matplotlib 3.9, 3.10 and 3.11 (CI runs the oldest and the newest), and on import it checks that the parts it needs are there, naming what is missing otherwise.
 
 Unsupported features raise instead of falling back to Matplotlib's own text rendering:

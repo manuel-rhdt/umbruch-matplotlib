@@ -1083,3 +1083,23 @@ class FigureCanvasUmbruch(FigureCanvasSVG):
 
 
 FigureCanvas = FigureCanvasUmbruch
+
+
+def show(*, block=None):
+    """Shows the open figures where a frontend can take them — in IPython and Jupyter as the PNG
+    that umbruch renders of them, since this backend has no interactive canvas — and otherwise
+    leaves it to ``FigureManagerBase.pyplot_show``, which warns that the backend is
+    non-interactive. IPython's own figure printer calls ``print_figure`` on whatever canvas a
+    figure has, so displaying the figure object goes through umbruch already."""
+    from matplotlib._pylab_helpers import Gcf
+    figures = [manager.canvas.figure for manager in Gcf.get_all_fig_managers()]
+    if figures:
+        try:
+            from IPython.display import display
+        except ImportError:
+            display = None
+        if display is not None:
+            for figure in figures:
+                display(figure)
+            return
+    FigureManagerBase.pyplot_show(block=block)
