@@ -365,6 +365,10 @@ class UmbruchBridge:
         """Return PDF bytes for the intermediate document."""
         raise NotImplementedError
 
+    def render_png(self, svg, width, height, dpi=96):
+        """Return the PNG of one page of the intermediate document at *dpi*."""
+        raise NotImplementedError
+
     # provided ---------------------------------------------------------------
     @staticmethod
     def key(markup, font):
@@ -466,6 +470,15 @@ class UmbruchServer(UmbruchBridge):
             if "PDF/UA" not in str(w):  # not a goal of a plot
                 log.warning("umbruch: %s", w)
         return rendered.pdf
+
+    def render_png(self, svg, width, height, dpi=96):
+        if "png" not in self.capabilities:
+            raise umbruch.Error("server", "this umbruch has no PNG output (the `png-output` feature)")
+        rendered = umbruch.HTML(svg, xml=True, server=self.server).render_png(dpi=dpi)
+        for w in rendered.warnings:
+            if "PDF/UA" not in str(w):
+                log.warning("umbruch: %s", w)
+        return rendered.png
 
     def close(self):
         self.server.close()
@@ -954,7 +967,8 @@ class RendererUmbruch(RendererSVG):
 
 class FigureCanvasUmbruch(FigureCanvasSVG):
     filetypes = {"pdf": "Portable Document Format (umbruch)",
-                 "svg": "SVG with umbruch extensions"}
+                 "svg": "SVG with umbruch extensions",
+                 "png": "Portable Network Graphics (umbruch)"}
 
     def get_default_filetype(self):
         return "pdf"
@@ -1011,6 +1025,18 @@ class FigureCanvasUmbruch(FigureCanvasSVG):
         self._prefetch(bridge)
         svg, (w, h) = self._svg_text(bridge, bbox_inches_restore, None, color_space)
         data = bridge.render(svg, w, h)
+        with cbook.open_file_cm(filename, "wb") as fh:
+            fh.write(data)
+
+    def print_png(self, filename, *, bbox_inches_restore=None, metadata=None,
+                  color_space=None, **kwargs):
+        """The same page as :meth:`print_pdf`, rasterized by umbruch at the figure's dpi
+        (Matplotlib has set it to the `dpi` of the `savefig` before this is called)."""
+        bridge = get_bridge()
+        dpi = int(round(self.figure.dpi))
+        self._prefetch(bridge)
+        svg, (w, h) = self._svg_text(bridge, bbox_inches_restore, metadata, color_space)
+        data = bridge.render_png(svg, w, h, dpi=dpi)
         with cbook.open_file_cm(filename, "wb") as fh:
             fh.write(data)
 
