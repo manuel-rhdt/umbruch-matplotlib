@@ -32,8 +32,21 @@ There is no interactive canvas, so a figure is shown by rendering it: `plt.show(
 figures to the notebook's own `show()`, which prints them through this backend's `print_png` (and
 closes them as the notebook is configured to), so a figure is never shown twice. A plotting command
 on its own is enough — the canvas' `draw_idle` tells the notebook that something changed, which is
-what makes it flush the figure at the end of the cell, as with any other backend. Run
-`%matplotlib inline` once to get that: it is what registers the figure formatter. Without any
+what makes it flush the figure at the end of the cell, as with any other backend.
+
+The order matters, because `%matplotlib inline` switches the backend to `matplotlib_inline` (Agg) —
+whatever runs last wins:
+
+```python
+%matplotlib inline                                          # registers the notebook's hooks
+import matplotlib
+matplotlib.use("module://umbruch_matplotlib")               # and then use umbruch
+matplotlib.get_backend()                                    # must say module://umbruch_matplotlib
+```
+
+Running the magic *after* `matplotlib.use(...)` throws the backend back to `inline`, and a stale
+`MPLBACKEND`/kernel does the same. `%matplotlib module://umbruch_matplotlib` also selects the
+backend, but then the notebook has no flush hook, so a cell needs `plt.show()`. Without any
 `%matplotlib` nothing displays figures at all — IPython's rule, not the backend's.
 
 To keep exploring with a fast backend and render only the final file with umbruch, leave the
