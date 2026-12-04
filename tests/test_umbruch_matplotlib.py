@@ -726,3 +726,31 @@ def test_png_is_the_umbruch_raster_of_the_pdf_page(real_bridge, tmp_path):
     theirs = np.asarray(Image.open(tmp_path / "pdf.png").convert("RGB"), dtype=int)
     assert ours.shape == theirs.shape, (ours.shape, theirs.shape)
     assert np.abs(ours - theirs).mean() < 12, np.abs(ours - theirs).mean()
+
+
+@need_umbruch
+def test_the_faces_of_a_family_are_sent_under_one_name(real_bridge):
+    """`<b>`/`<i>` inside a rich() string can only find another face if the family's faces
+    share the @font-face family name — CSS font matching never leaves the first family."""
+    spec = hb._font_spec(FontProperties(family="DejaVu Sans", size=10))
+    faces = hb._family_faces(spec["face"])
+    styles = {(f["weight"], f["style"]) for f in faces}
+    assert any(weight == 700 and style == "normal" for weight, style in styles), styles
+    assert any(weight == 400 and style != "normal" for weight, style in styles), styles
+    assert len({f["alias"] for f in faces}) == 1, "the faces of one family must share the name"
+    # and the bold face is what a <b> measures with: the same word is wider
+    plain = real_bridge.measure("mmmmmmmm", spec)[0]
+    bold = real_bridge.measure("<b>mmmmmmmm</b>", spec)[0]
+    assert bold > plain * 1.02, (plain, bold)
+
+
+@need_umbruch
+@pytest.mark.skipif(not shutil.which("pdffonts"), reason="needs pdffonts")
+def test_rich_text_is_set_in_the_bold_and_italic_faces(real_bridge, tmp_path):
+    fig = plt.figure(figsize=(3, 1))
+    fig.suptitle(hb.rich("<b>bold</b> and <i>italic</i>"))
+    path = tmp_path / "rich.pdf"
+    fig.savefig(path)
+    fonts = subprocess.run(["pdffonts", str(path)], capture_output=True, text=True).stdout
+    assert "DejaVuSans-Bold" in fonts, fonts
+    assert "DejaVuSans-Oblique" in fonts, fonts
