@@ -1,47 +1,55 @@
 name: Publish
 
-# Builds the sdist and the wheel and uploads them to PyPI, but only for a tag like `v0.1.0`: a
-# manual run builds and checks the distributions as workflow artifacts and publishes nothing.
-# Uploading uses PyPI's trusted publishing, so there is no token here — the project needs a
-# pending publisher on PyPI (project `umbruch-matplotlib`, owner `manuel-rhdt`, repository
-# `umbruch-matplotlib`, workflow `publish.yml`, environment `pypi`).
+# Builds the sdist and the wheel with uv and uploads them to PyPI, but only for a tag like
+# `v0.1.0`: a manual run builds, tests and checks the distributions as workflow artifacts and
+# publishes nothing. Uploading uses PyPI's trusted publishing (`uv publish` trades the job's OIDC
+# token for a short-lived one), so no token is stored here — the project needs a pending publisher
+# on PyPI (project `umbruch-matplotlib`, owner `manuel-rhdt`, repository `umbruch-matplotlib`,
+# workflow `publish.yml`, environment `pypi`).
 
 on:
   push:
     tags: [ 'v*' ]
   workflow_dispatch:
 
+env:
+  UV_VERSION: "0.13.5"
+
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build and check
+    name: Build, test and check
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v5
-    - uses: actions/setup-python@v5
+    - uses: astral-sh/setup-uv@v10.4.2
       with:
-        python-version: "3.13"
+        version: ${{ env.UV_VERSION }}
+        enable-cache: false
     - name: Build
       run: |
-        python -m pip install --upgrade build twine
-        python -m build
-        twine check --strict dist/*
+        # --no-sources: the distributions must build like any other tool would build them, with
+        # uv's own source overrides out of the picture.
+        uv build --no-sources
+        uvx twine check --strict dist/*
     # A tag has no pull-request CI behind it: test what is about to be published, with poppler so
     # the font and raster checks run instead of being skipped.
     - name: Test
       run: |
         sudo apt-get update && sudo apt-get install -y poppler-utils
-        python -m pip install ".[math]" pytest
-        python -m pytest tests -q
+        uv venv
+        uv pip install ".[math]" pytest
+        .venv/bin/python -m pytest tests -q
     # And the distributions must work as published: the wheel in a clean environment, with the
     # dependencies PyPI resolves, rendering a PDF and a PNG.
     - name: Install the wheel and render a figure
       run: |
-        python -m venv /tmp/check
-        /tmp/check/bin/pip install "dist/"*.whl "latex2mathml"
+        uv venv /tmp/check
+        VIRTUAL_ENV=/tmp/check uv pip install "dist/"*.whl latex2mathml
         cd /tmp && /tmp/check/bin/python - <<'PY'
+        import os
         import matplotlib
         matplotlib.use("module://umbruch_matplotlib")
         import matplotlib.pyplot as plt
@@ -51,7 +59,8 @@ jobs:
         fig.suptitle(rich("<b>bold</b>, <i>italic</i> and $\\hat\\rho_{ij}$"))
         fig.savefig("check.pdf")
         fig.savefig("check.png")
-        print("rendered", __import__("os").path.getsize("check.pdf"), "bytes of PDF")
+        print("rendered", os.path.getsize("check.pdf"), "bytes of PDF,",
+              os.path.getsize("check.png"), "bytes of PNG")
         PY
     - uses: actions/upload-artifact@v4
       with:
@@ -65,16 +74,22 @@ jobs:
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
+      # the OIDC token that PyPI's trusted publishing exchanges for an upload token
       id-token: write
     steps:
     - uses: actions/download-artifact@v4
       with:
         name: dist
         path: dist
-    - uses: pypa/gh-action-pypi-publish@release/v1
+    - uses: astral-sh/setup-uv@v10.4.2
       with:
-        # PyPI never replaces a file: a rerun after a partly failed upload adds only what is missing
-        skip-existing: true
+        version: ${{ env.UV_VERSION }}
+        enable-cache: false
+    - name: Publish
+      # `always` instead of letting uv guess: a credential that is not there must fail loudly.
+      # Re-running the same command after a partly failed upload is safe — PyPI ignores the files
+      # that are already there and have the same contents.
+      run: uv publish --trusted-publishing always dist/*
 
   release:
     name: Release notes
@@ -85,7 +100,7 @@ jobs:
       contents: write
     steps:
     - uses: actions/checkout@v5
-    - name: Create the GitHub release
+    - name: Create the GitHub release if there is none
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
