@@ -696,3 +696,33 @@ def test_a_large_request_measures_every_probe_in_the_face_of_matplotlib(real_bri
         w, _, _ = TextToPath().get_text_width_height_descent(text, FontProperties(fname=serif, size=10), False)
         assert abs(width - w) < 0.05 * w, (text, width, w)
 
+
+
+@need_umbruch
+@pytest.mark.skipif(not shutil.which("pdftoppm"), reason="needs pdftoppm")
+def test_png_is_the_umbruch_raster_of_the_pdf_page(real_bridge, tmp_path):
+    """A .png is umbruch's raster of the same page, not Matplotlib's Agg: same size at the
+    same dpi, and the same pixels as the PDF page (Agg would draw the markup of the title
+    literally and the two would not agree)."""
+    from PIL import Image
+    fig = plt.figure(figsize=(3, 2), dpi=100)
+    ax = fig.add_axes([0.15, 0.15, 0.75, 0.7])
+    ax.plot([0, 1, 2], [0, 1, 0])
+    fig.suptitle(rich("<b>bold</b> and upright"))
+    png = tmp_path / "fig.png"
+    fig.savefig(png)
+    image = Image.open(png)
+    assert image.format == "PNG" and image.size == (300, 200), image.size
+    assert image.convert("RGB").getpixel((0, 0)) == (255, 255, 255)   # the page is painted
+    # the dpi of the save is the resolution of the raster
+    fig.savefig(tmp_path / "big.png", dpi=150)
+    assert Image.open(tmp_path / "big.png").size == (450, 300)
+    # and the pixels are those of the PDF page of the same figure
+    pdf = tmp_path / "fig.pdf"
+    fig.savefig(pdf)
+    subprocess.run(["pdftoppm", "-r", "100", "-png", "-singlefile", str(pdf), str(tmp_path / "pdf")],
+                   check=True)
+    ours = np.asarray(Image.open(png).convert("RGB"), dtype=int)
+    theirs = np.asarray(Image.open(tmp_path / "pdf.png").convert("RGB"), dtype=int)
+    assert ours.shape == theirs.shape, (ours.shape, theirs.shape)
+    assert np.abs(ours - theirs).mean() < 12, np.abs(ours - theirs).mean()

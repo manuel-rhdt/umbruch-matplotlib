@@ -5,7 +5,7 @@
 A Matplotlib backend that draws figures as SVG and renders them to PDF with
 [umbruch](https://github.com/manuel-rhdt/umbruch). Text and math are laid out by umbruch:
 labels may contain rich text (`rich("<i>t</i><sub>0</sub>")`) and `$...$` math is converted to
-MathML. It talks to umbruch through the `umbruch` package (`umbruch.Server`, version 0.5.3 or later); the executable comes with the package, and `$UMBRUCH` or `PATH` override it.
+MathML. It talks to umbruch through the `umbruch` package (`umbruch.Server`, version 0.8.0 or later); the executable comes with the package, and `$UMBRUCH` or `PATH` override it.
 
 ```python
 import matplotlib
@@ -20,6 +20,13 @@ fig.savefig("fig.pdf")
 ```
 
 Install with `pip install .[math]` (the `math` extra pulls in `latex2mathml`).
+
+`savefig("fig.png")` is rasterized by umbruch as well: the same laid-out page as the PDF, painted
+at the figure's `dpi` (96 dpi is only umbruch's default, Matplotlib's is used), so the image has the
+same layout, the same rich text and the same math as the PDF and nothing falls back to Matplotlib's
+Agg. The page background is the figure's facecolor, so a transparent figure comes out with an alpha
+channel. One page per file — a figure is one page — and a `dpi` that needs more than 16.7 million
+pixels in total (the raster backend's limit) is an error.
 
 The backend builds on parts of Matplotlib's SVG renderer that are not public API. It is tested with Matplotlib 3.9, 3.10 and 3.11 (CI runs the oldest and the newest), and on import it checks that the parts it needs are there, naming what is missing otherwise.
 
