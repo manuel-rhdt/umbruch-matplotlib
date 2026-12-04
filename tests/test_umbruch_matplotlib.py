@@ -708,7 +708,7 @@ def test_png_is_the_umbruch_raster_of_the_pdf_page(real_bridge, tmp_path):
     fig = plt.figure(figsize=(3, 2), dpi=100)
     ax = fig.add_axes([0.15, 0.15, 0.75, 0.7])
     ax.plot([0, 1, 2], [0, 1, 0])
-    fig.suptitle(rich("<b>bold</b> and upright"))
+    fig.suptitle(hb.rich("<b>bold</b> and upright"))
     png = tmp_path / "fig.png"
     fig.savefig(png)
     image = Image.open(png)
