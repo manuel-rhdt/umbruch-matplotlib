@@ -1,7 +1,7 @@
 # umbruch-matplotlib
 
-A Matplotlib backend that draws figures as SVG and renders them to PDF with
-[umbruch](https://github.com/manuel-rhdt/umbruch). Text and math are laid out by umbruch:
+A Matplotlib backend that renders plots to PDF or PNG using with
+[umbruch](https://github.com/manuel-rhdt/umbruch) as the backend. Text and math are laid out by umbruch:
 labels may contain rich text (`rich("<i>t</i><sub>0</sub>")`) and `$...$` math is converted to
 MathML. It talks to umbruch through the `umbruch` package (`umbruch.Server`, version 0.8.0 or later); the executable comes with the package, and `$UMBRUCH` or `PATH` override it.
 
