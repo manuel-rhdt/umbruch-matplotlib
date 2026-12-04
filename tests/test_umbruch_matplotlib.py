@@ -58,7 +58,11 @@ def dummy_bridge():
 @pytest.fixture
 def real_bridge():
     bridge = hb.get_bridge()
+    # get_bridge() hands out one long-lived server, and both the measurement cache and the
+    # @font-face sheet grow over its lifetime: a test that counts what is sent needs both
+    # emptied, otherwise earlier tests' faces are still in the sheet.
     bridge._cache.clear()
+    bridge.reset_stylesheet()
     yield bridge
     plt.close("all")
 

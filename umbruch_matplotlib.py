@@ -420,7 +420,12 @@ class UmbruchServer(UmbruchBridge):
         # with set_stylesheet and only grow (an alias names one file), so what was measured
         # stays valid.
         self._rules = {}
-        self._sheet_sent = frozenset()
+
+    def reset_stylesheet(self):
+        """Forgets every @font-face rule, here and in the server: the sheet is per process
+        and only grows over a run, so a reset has to empty both sides together."""
+        self._rules.clear()
+        self.server.set_stylesheet("")
 
     def measure_many(self, items):
         items = [it for it in dict((self.key(m, f), (m, f)) for m, f in items).values()
