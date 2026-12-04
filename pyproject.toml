@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "umbruch-matplotlib"
-version = "0.1.0"
+version = "0.2.0"
 description = "Matplotlib backend that renders PDF, text and math through umbruch"
 readme = "README.md"
 license = "MIT"
