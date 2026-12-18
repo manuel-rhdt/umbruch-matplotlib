@@ -72,7 +72,7 @@ def fig_with_everything(gouraud=True):
     fig, ax = plt.subplots(figsize=(5, 3.5), layout="constrained")
     x = np.linspace(0, 1, 40)
     ax.plot(x, np.sin(6 * x), label=r"curve $\sin(6x)$")
-    ax.set_title(hb.rich("<i>Rate</i> r<sub>0</sub> in <b>Hz</b>"))
+    ax.set_title("<i>Rate</i> r<sub>0</sub> in <b>Hz</b>")
     ax.set_xlabel("plain label")
     ax.legend()
     if gouraud:
@@ -85,11 +85,86 @@ def fig_with_everything(gouraud=True):
 
 # -- no renderer needed ---------------------------------------------------------
 
-def test_malformed_rich_markup_is_reported(dummy_bridge, tmp_path):
+def _markup(source, ismath=False):
+    renderer = hb.RendererUmbruch(10, 10, io.StringIO(), bridge=Dummy())
+    return renderer._markup(source, ismath)
+
+
+def test_html_is_the_default_and_legacy_rich_is_an_identity(dummy_bridge):
+    assert hb._Config.text_mode == "html"
+    assert hb.rich("<b>bold</b>") == "<b>bold</b>"
+    assert _markup("<B>bold</B>") == "<b>bold</b>"
+    assert _markup("x &lt; y &amp; a&nbsp;b") == "x &lt; y &amp; a\u00a0b"
+    assert _markup("x < y") == "x &lt; y"
+    assert _markup("<i>oops") == "<i>oops</i>"  # HTML5 error recovery, not XML
+    assert _markup("x &dollar;y&dollar;") == "x $y$"  # escaped dollars stay literal
     fig, ax = plt.subplots()
-    ax.set_title(hb.rich("<b>oops"))
-    with pytest.raises(ValueError, match="well-formed"):
-        fig.savefig(tmp_path / "bad.pdf")
+    ax.set_title("<b>bold</b>")
+    ax.set_xlabel("<i>time</i> &amp; &lt;limit&gt;")
+    ax.plot([0, 1], label="<strong>line</strong>")
+    ax.legend()
+    ax.set_xticks([0, 1], ["x<sub>0</sub>", "x<sub>1</sub>"])
+    buf = io.BytesIO()
+    fig.savefig(buf, format="svg")
+    svg = buf.getvalue().decode()
+    ET.fromstring(svg)
+    for expected in ("<b>bold</b>", "<i>time</i> &amp; &lt;limit&gt;",
+                     "<strong>line</strong>", "x<sub>0</sub>", "x<sub>1</sub>"):
+        assert expected in svg
+    assert "\ufeff" not in svg
+
+
+def test_plain_text_mode_still_supports_mathtext(monkeypatch):
+    monkeypatch.setattr(hb.config, "text_mode", "plain")
+    assert _markup("<b>literal</b> &lt;") == "&lt;b&gt;literal&lt;/b&gt; &amp;lt;"
+    assert "<math " in _markup(r"$x<y$", True)
+    assert "&lt;b&gt;" in _markup("<b>$x^2$</b>", True)
+    assert _markup("$x^2$", False) == "$x^2$"
+    monkeypatch.setattr(hb.config, "text_mode", "invalid")
+    with pytest.raises(ValueError, match="text_mode"):
+        _markup("hello")
+
+
+def test_html_math_and_mathml_share_the_same_markup_pipeline(monkeypatch):
+    # Tag attributes and comments are HTML, not mathematical expressions.
+    expressions = []
+    def convert(tex):
+        expressions.append(tex)
+        return hb._default_tex_to_mathml(tex)
+    monkeypatch.setattr(hb.config, "tex_to_mathml", convert)
+    markup = _markup('<span title="$5$"><b>$x<y$</b><!-- $ignored$ -->'
+                     '<math><mtext>$native$</mtext></math> $z&lt;2$</span>', True)
+    assert expressions == ["x<y", "z<2"]
+    assert 'title="$5$"' in markup
+    assert "<mtext>$native$</mtext>" in markup
+    assert markup.count('<math xmlns="http://www.w3.org/1998/Math/MathML"') == 3
+    assert "<mo>&lt;</mo>" in markup
+    root = ET.fromstring(f'<div xmlns="{hb.XHTML}">{markup}</div>')
+    assert len(root.findall(".//{http://www.w3.org/1998/Math/MathML}math")) == 3
+    assert _markup("<b>$x^2$</b>", False) == "<b>$x^2$</b>"  # parse_math=False
+    assert _markup(r"price \$5 and $x^2$", True).startswith("price $5 and <math")
+
+
+def test_native_mathml_uses_configured_math_font(monkeypatch):
+    monkeypatch.setattr(hb.config, "math_font", "Latin Modern Math")
+    ml = _markup('<math style="color:red"><mi>x</mi></math>')
+    root = ET.fromstring(ml)
+    assert root.tag == "{http://www.w3.org/1998/Math/MathML}math"
+    assert root.attrib["style"] == "color:red;font-family:'Latin Modern Math'"
+
+
+def test_html_line_breaks_keep_their_ancestor_styles(dummy_bridge):
+    markup = _markup("<b>first<br><i>second<br>third</i></b><br>last")
+    assert hb._html_lines(markup) == (
+        "<b>first</b>", "<b><i>second</i></b>", "<b><i>third</i></b>", "last")
+    fig, ax = plt.subplots()
+    ax.set_title("<b>first<br>second</b>")
+    buf = io.BytesIO()
+    fig.savefig(buf, format="svg")
+    svg = buf.getvalue().decode()
+    assert "<b>first</b>" in svg and "<b>second</b>" in svg
+    assert "<br" not in svg
+    ET.fromstring(svg)
 
 
 @pytest.mark.parametrize("mode", ["subdivide", "native", "stock"])
@@ -461,6 +536,32 @@ def test_metrics_agree_with_matplotlib(real_bridge):
 
 
 @need_umbruch
+def test_html_labels_and_line_breaks_render_and_measure(real_bridge, tmp_path):
+    renderer = hb.RendererUmbruch(10, 10, io.StringIO(), bridge=real_bridge)
+    font = FontProperties(size=12)
+    w, h, d = renderer.get_text_width_height_descent(
+        "<b>first<br>second</b>", font, False)
+    first = renderer.get_text_width_height_descent("<b>first</b>", font, False)
+    second = renderer.get_text_width_height_descent("<b>second</b>", font, False)
+    assert w == max(first[0], second[0])
+    assert h > max(first[1], second[1]) and d > 0
+    blank = renderer.get_text_width_height_descent("<b>first<br><br>second</b>", font, False)
+    assert blank[1] > h
+    fig, ax = plt.subplots(figsize=(4, 3), layout="constrained")
+    ax.set_title("<b>first<br>second</b>")
+    ax.set_xlabel("a &lt; b &amp; <math><mi>x</mi><mo>+</mo><mn>2</mn></math>")
+    pdf = tmp_path / "html.pdf"
+    fig.savefig(pdf, bbox_inches="tight")
+    assert pdf.read_bytes().startswith(b"%PDF")
+    fig.savefig(tmp_path / "html.png")
+    if shutil.which("pdftotext"):
+        txt = subprocess.run(["pdftotext", "-layout", str(pdf), "-"],
+                             capture_output=True, text=True, check=True).stdout
+        assert "first" in txt and "second" in txt and txt.index("first") < txt.index("second")
+        assert "a < b &" in txt
+
+
+@need_umbruch
 def test_pdf_end_to_end(real_bridge, tmp_path):
     fig = fig_with_everything()
     pdf = tmp_path / "fig.pdf"
@@ -709,7 +810,7 @@ def test_png_is_the_umbruch_raster_of_the_pdf_page(real_bridge, tmp_path):
     fig = plt.figure(figsize=(3, 2), dpi=100)
     ax = fig.add_axes([0.15, 0.15, 0.75, 0.7])
     ax.plot([0, 1, 2], [0, 1, 0])
-    fig.suptitle(hb.rich("<b>bold</b> and upright"))
+    fig.suptitle("<b>bold</b> and upright")
     png = tmp_path / "fig.png"
     fig.savefig(png)
     image = Image.open(png)
@@ -731,7 +832,7 @@ def test_png_is_the_umbruch_raster_of_the_pdf_page(real_bridge, tmp_path):
 
 @need_umbruch
 def test_the_faces_of_a_family_are_sent_under_one_name(real_bridge):
-    """`<b>`/`<i>` inside a rich() string can only find another face if the family's faces
+    """`<b>`/`<i>` inside an HTML label can only find another face if the family's faces
     share the @font-face family name — CSS font matching never leaves the first family."""
     spec = hb._font_spec(FontProperties(family="DejaVu Sans", size=10))
     faces = hb._family_faces(spec["face"])
@@ -749,7 +850,7 @@ def test_the_faces_of_a_family_are_sent_under_one_name(real_bridge):
 @pytest.mark.skipif(not shutil.which("pdffonts"), reason="needs pdffonts")
 def test_rich_text_is_set_in_the_bold_and_italic_faces(real_bridge, tmp_path):
     fig = plt.figure(figsize=(3, 1))
-    fig.suptitle(hb.rich("<b>bold</b> and <i>italic</i>"))
+    fig.suptitle("<b>bold</b> and <i>italic</i>")
     path = tmp_path / "rich.pdf"
     fig.savefig(path)
     fonts = subprocess.run(["pdffonts", str(path)], capture_output=True, text=True).stdout

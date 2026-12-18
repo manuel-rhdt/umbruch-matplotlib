@@ -3,17 +3,16 @@ import numpy as np, matplotlib; matplotlib.use("module://umbruch_matplotlib")
 matplotlib.rcParams["font.family"] = "TeX Gyre Heros"   # ships with umbruch; has italic and bold
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
-from umbruch_matplotlib import rich
 rng=np.random.default_rng(1)
 fig=plt.figure(figsize=(13,9),constrained_layout=True)
 gs=fig.add_gridspec(3,3)
-fig.suptitle(rich("umbruch-matplotlib showcase — <b>rich text</b>, <i>MathML</i>, meshes and hatches"),fontsize=14)
+fig.suptitle("umbruch-matplotlib showcase — <b>rich text</b>, <i>MathML</i>, meshes and hatches",fontsize=14)
 
 # 1 line plot with rich legend
 ax=fig.add_subplot(gs[0,0]); x=np.linspace(0,10,300)
 for k,c in zip((1,2,3),("C0","C1","C2")):
-    ax.plot(x,np.exp(-x/5)*np.cos(k*x),label=rich(f"<i>k</i> = {k}, e<sup>−<i>t</i>/5</sup>"))
-ax.set_title(rich("Damped <i>oscillations</i>")); ax.set_xlabel(rich("time <i>t</i> (ms)")); ax.set_ylabel(rich("<i>V</i><sub>m</sub> (mV)"))
+    ax.plot(x,np.exp(-x/5)*np.cos(k*x),label=f"<i>k</i> = {k}, e<sup>−<i>t</i>/5</sup>")
+ax.set_title("Damped <i>oscillations</i>"); ax.set_xlabel("time <i>t</i> (ms)"); ax.set_ylabel("<i>V</i><sub>m</sub> (mV)")
 ax.legend(fontsize=7)
 
 # 2 errorbar + math
@@ -25,20 +24,20 @@ ax.legend()
 
 # 3 log-log with rich ticks
 ax=fig.add_subplot(gs[0,2]); f=np.logspace(-1,3,200)
-ax.loglog(f,1/(1+(f/20)**2),label=rich("low-pass <i>f</i><sub>c</sub> = 20 Hz"))
-ax.loglog(f,1/(1+(20/f)**2),label=rich("high-pass"))
-ax.set_title("Bode magnitude"); ax.set_xlabel(rich("frequency <i>f</i> (Hz)")); ax.grid(True,which="both",alpha=.3); ax.legend(fontsize=8)
+ax.loglog(f,1/(1+(f/20)**2),label="low-pass <i>f</i><sub>c</sub> = 20 Hz")
+ax.loglog(f,1/(1+(20/f)**2),label="high-pass")
+ax.set_title("Bode magnitude"); ax.set_xlabel("frequency <i>f</i> (Hz)"); ax.grid(True,which="both",alpha=.3); ax.legend(fontsize=8)
 
 # 4 bars with hatches
 ax=fig.add_subplot(gs[1,0]); h=["//","\\\\","xx","..","oo"]
 for i,(v,ht) in enumerate(zip([3,5,2,4,6],h)): ax.bar(i,v,hatch=ht,color=f"C{i}",edgecolor="k")
-ax.set_xticks(range(5)); ax.set_xticklabels([rich(f"<b>{c}</b><sub>{i+1}</sub>") for i,c in enumerate("ABCDE")])
+ax.set_xticks(range(5)); ax.set_xticklabels([f"<b>{c}</b><sub>{i+1}</sub>" for i,c in enumerate("ABCDE")])
 ax.set_title("Hatched bars")
 
 # 5 imshow + colorbar
 ax=fig.add_subplot(gs[1,1]); yy,xx=np.mgrid[-3:3:200j,-3:3:200j]
 im=ax.imshow(np.sin(xx*yy)*np.exp(-(xx**2+yy**2)/6),extent=(-3,3,-3,3),cmap="RdBu_r",origin="lower")
-cb=fig.colorbar(im,ax=ax); cb.set_label(rich("<i>ψ</i>(<i>x</i>,<i>y</i>)"))
+cb=fig.colorbar(im,ax=ax); cb.set_label("<i>ψ</i>(<i>x</i>,<i>y</i>)")
 ax.set_title("imshow"); ax.set_xlabel("x"); ax.set_ylabel("y")
 
 # 6 contourf + contour labels
@@ -54,8 +53,8 @@ ax.set_title("Gouraud shading"); ax.set_aspect("equal")
 # 8 scatter alpha + annotate
 ax=fig.add_subplot(gs[2,1]); p=rng.normal(size=(400,2))
 sc=ax.scatter(p[:,0],p[:,1],c=np.hypot(*p.T),s=40,alpha=.55,cmap="plasma")
-ax.annotate(rich("outlier: <b>3.1σ</b>"),(2.5,2.2),(0.3,2.6),arrowprops=dict(arrowstyle="->"),fontsize=9)
-ax.set_title(rich("Scatter, <i>α</i> = 0.55")); ax.set_xlabel(rich("<i>x</i><sub>1</sub>")); ax.set_ylabel(rich("<i>x</i><sub>2</sub>"))
+ax.annotate("outlier: <b>3.1σ</b>",(2.5,2.2),(0.3,2.6),arrowprops=dict(arrowstyle="->"),fontsize=9)
+ax.set_title("Scatter, <i>α</i> = 0.55"); ax.set_xlabel("<i>x</i><sub>1</sub>"); ax.set_ylabel("<i>x</i><sub>2</sub>")
 
 # 9 fill_between + math
 ax=fig.add_subplot(gs[2,2]); t=np.linspace(0,2*np.pi,300)
