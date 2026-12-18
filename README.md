@@ -1,23 +1,74 @@
 # umbruch-matplotlib
 
-A Matplotlib backend that renders plots to PDF or PNG using with
-[umbruch](https://github.com/manuel-rhdt/umbruch) as the backend. Text and math are laid out by umbruch:
-labels may contain rich text (`rich("<i>t</i><sub>0</sub>")`) and `$...$` math is converted to
-MathML. It talks to umbruch through the `umbruch` package (`umbruch.Server`, version 0.8.0 or later); the executable comes with the package, and `$UMBRUCH` or `PATH` override it.
+A Matplotlib backend that renders plots to PDF or PNG using
+[umbruch](https://github.com/manuel-rhdt/umbruch). Text and math are laid out by umbruch.
+HTML is the native label format, and Matplotlib's `$...$` math is converted to MathML.
+It talks to umbruch through the `umbruch` package (`umbruch.Server`, version 0.8.0 or later);
+the executable comes with the package, and `$UMBRUCH` or `PATH` override it.
 
 ```python
 import matplotlib
 matplotlib.use("module://umbruch_matplotlib")
 import matplotlib.pyplot as plt
-from umbruch_matplotlib import rich
 
 fig, ax = plt.subplots()
-ax.set_xlabel(rich("time <i>t</i> (ms)"))
+ax.set_xlabel("time <i>t</i> (ms)")
 ax.set_title(r"$\hat\rho_{ij}=\frac{a}{b}$")
 fig.savefig("fig.pdf")
 ```
 
 Install with `pip install .[math]` (the `math` extra pulls in `latex2mathml`).
+
+### Text, HTML and math
+
+All text is interpreted as HTML fragments by default, including titles, axis and tick
+labels, annotations and legends. Use ordinary HTML syntax: italic and bold text,
+superscripts/subscripts, inline styles, entities (such as `&nbsp;`) and native MathML.
+
+```python
+ax.set_title("The <b>optimal</b> response<br><small>Experiment &amp; model</small>")
+ax.set_xlabel("Time <i>t</i> (s)")
+ax.set_ylabel("Concentration c<sub>0</sub>")
+ax.annotate("<math><mi>α</mi><mo>+</mo><mi>β</mi></math>", xy=(0.5, 0.5))
+```
+
+HTML is parsed as HTML5 and normalized to XHTML for the intermediate SVG. The
+backend is intended for inline label markup, not arbitrary block-level HTML
+documents. Use `<br>` for explicit line breaks within styled text. Umbruch
+measures each line separately and preserves the inline styling across those
+breaks. Literal `\n` is still split by Matplotlib before it reaches the
+backend: markup spanning such a newline will not retain its styling on the
+next line. Matplotlib's automatic wrapping (`wrap=True`) is not designed for
+HTML markup and should not be used with it.
+
+For literal strings (especially data-derived text containing angle brackets
+or HTML entities), escape them with the standard library:
+
+```python
+from html import escape
+ax.set_title(escape("x<y and A&B"))
+```
+
+Alternatively, set `umbruch_matplotlib.config.text_mode = "plain"` to treat
+all labels as literal text while still supporting Matplotlib's `$...$` math:
+
+```python
+import umbruch_matplotlib
+umbruch_matplotlib.config.text_mode = "plain"   # default: "html"
+ax.set_title("x<y and A&B")
+```
+
+MathText retains Matplotlib's `parse_math` behavior and is converted only
+in text, not inside HTML tag attributes or native MathML. Use an HTML entity
+(`&#36;`) for a dollar sign in HTML when it should not participate in
+Matplotlib's math delimiter detection. Native MathML does not require the
+optional `latex2mathml` dependency.
+
+**Migration from earlier versions:** HTML is now the default instead of
+requiring an explicit `rich(...)` call. The old `rich()` helper remains as
+an identity function for source compatibility in HTML mode; it is no longer
+needed. Escape literal markup or use plain mode when migrating existing
+plots. HTML input is interpreted as markup, not sanitized untrusted text.
 
 `savefig("fig.png")` is rasterized by umbruch as well: the same laid-out page as the PDF, painted
 at the figure's `dpi` (96 dpi is only umbruch's default, Matplotlib's is used), so the image has the
@@ -58,7 +109,7 @@ The backend builds on parts of Matplotlib's SVG renderer that are not public API
 Unsupported features raise instead of falling back to Matplotlib's own text rendering:
 `text.usetex`, and TeX that cannot be converted to MathML.
 
-Fonts come from Matplotlib: for every text, the font file that `font_manager.findfont` picks (including fonts added with `fontManager.addfont`) is sent to umbruch as an `@font-face` with a `data:` URI, so the PDF uses the face Matplotlib measured, with real italic and bold faces, and nothing depends on umbruch seeing the system's fonts. Styled markup inside a `rich()` string (`<b>`, `<strong>`, `<i>`, `<em>`) is set in the bold and italic faces of the *same* family: when a text has any, the family's bold, italic and bold-italic faces are sent along and all of them carry one `@font-face` family name, which is what CSS font matching needs (it never leaves the first family). The families of the text follow as CSS fallbacks. Measuring sends each face once, as the style sheet that umbruch remembers (`Server.set_stylesheet`, which needs umbruch 0.5.3). The SVG that is rendered to PDF still carries its own `@font-face` rules, because it is the same SVG that `savefig("x.svg")` writes. Variable fonts are drawn in their default instance, and from a `.ttc` only the first face is read.
+Fonts come from Matplotlib: for every text, the font file that `font_manager.findfont` picks (including fonts added with `fontManager.addfont`) is sent to umbruch as an `@font-face` with a `data:` URI, so the PDF uses the face Matplotlib measured, with real italic and bold faces, and nothing depends on umbruch seeing the system's fonts. Styled markup inside an HTML label (`<b>`, `<strong>`, `<i>`, `<em>`) is set in the bold and italic faces of the *same* family: when a text has any, the family's bold, italic and bold-italic faces are sent along and all of them carry one `@font-face` family name, which is what CSS font matching needs (it never leaves the first family). The families of the text follow as CSS fallbacks. Measuring sends each face once, as the style sheet that umbruch remembers (`Server.set_stylesheet`, which needs umbruch 0.5.3). The SVG that is rendered to PDF still carries its own `@font-face` rules, because it is the same SVG that `savefig("x.svg")` writes. Variable fonts are drawn in their default instance, and from a `.ttc` only the first face is read.
 
 Setting fonts up is therefore Matplotlib's own business:
 
@@ -96,7 +147,7 @@ Raster images (`imshow`, rasterised artists) get an ICC profile of the space in 
 
 ## Examples
 
-Rich text through `rich()`: inline markup for italics, bold, sub- and superscripts, colour and size, in titles, labels, tick labels and annotations.
+HTML rich text: inline markup for italics, bold, sub- and superscripts, colour and size, in titles, labels, tick labels and annotations.
 
 ![Rich text](docs/rich_text.png)
 
@@ -108,7 +159,7 @@ A larger figure with hatching, gradients, colour bars, annotations, and math and
 
 ![Showcase](docs/showcase.png)
 
-The scripts are in `examples/`. `python examples/make_images.py` re-renders the PNGs (needs `pdftoppm` and an `umbruch` binary on `$UMBRUCH` or the path).
+The scripts are in `examples/`. `python -m examples.make_images` re-renders the PNGs (needs `pdftoppm` and an `umbruch` binary on `$UMBRUCH` or the path).
 
 Tests: `pytest tests`.
 

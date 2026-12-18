@@ -32,14 +32,16 @@ Usage
     import matplotlib
     matplotlib.use("module://umbruch_matplotlib")     # or savefig(..., backend=...)
     import umbruch_matplotlib as hb
-    ax.set_title(hb.rich("<i>Rate</i> r<sub>0</sub> in <b>Hz</b>"))
+    ax.set_title("<i>Rate</i> r<sub>0</sub> in <b>Hz</b>")
     ax.set_xlabel(r"$\alpha^2$ (needs the latex2mathml package)")
     fig.savefig("out.pdf")
 
-The ``umbruch`` executable is taken from $UMBRUCH, the ``umbruch`` package or PATH.  Rich text is marked by
-a leading U+FEFF (see ``rich``), which survives Matplotlib's string handling.
-The markup must be well-formed XML (numeric entities, not &nbsp;), and a newline
-splits lines as for any Matplotlib text.  ``$...$`` in a plain or rich string is
+The ``umbruch`` executable is taken from $UMBRUCH, the ``umbruch`` package or PATH.
+All text is parsed as HTML fragments by default; escape literal markup with
+``html.escape`` or set ``config.text_mode = "plain"`` to keep ordinary strings.
+Native MathML and HTML entities are supported. Matplotlib splits literal newlines
+before rendering, so use ``<br>`` for a line break inside styled markup.
+``$...$`` in HTML or plain text is
 converted to MathML by ``config.tex_to_mathml`` (default: latex2mathml).  Math
 that cannot be converted raises, as does ``text.usetex``; there is no fallback to
 Matplotlib's own text rendering.
@@ -50,6 +52,7 @@ the SVG renderer.
 import base64
 import functools
 import hashlib
+import html
 import io
 import os
 import re
@@ -57,7 +60,10 @@ import logging
 import struct
 import zlib
 import xml.etree.ElementTree as ET
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
+from xml.dom import Node, minidom
+
+import html5lib
 
 import numpy as np
 
@@ -107,14 +113,13 @@ def _report(warnings):
             log.warning("umbruch: %s", warning)
 
 XHTML = "http://www.w3.org/1999/xhtml"
-RICH_MARK = "﻿"
 
 FigureManager = FigureManagerBase
 
 
 def rich(markup):
-    """Mark *markup* (an XHTML fragment, optionally containing $math$) as rich text."""
-    return RICH_MARK + markup
+    """Compatibility alias: text is already HTML by default. Returns *markup* unchanged."""
+    return markup
 
 
 def _fmt(v):
@@ -199,6 +204,9 @@ class _Config:
     #: callable(tex: str) -> MathML string, or None to use latex2mathml (an error
     #: if that is not installed).
     tex_to_mathml = None
+    #: HTML fragments are the native label format. "plain" escapes all text except
+    #: Matplotlib mathtext ($...$), for compatibility with existing plotting scripts.
+    text_mode = "html"
     #: "native" (default): the mesh is one compact ``<g data-umbruch-mesh="gouraud">``
     #: element that umbruch writes as a single type 4 shading.  This is an umbruch
     #: extension of SVG and nothing else draws it; it needs an umbruch that reports
@@ -514,7 +522,7 @@ def _face_of(path):
     """The face Matplotlib found at *path*, as a description for @font-face.
 
     The alias is the **family's**, not the file's: CSS font matching stays inside the first
-    family that has the feature at all, so a ``<b>`` or ``<i>`` inside a ``rich()`` string can
+    family that has the feature at all, so a ``<b>`` or ``<i>`` inside a label can
     only find a bold or italic face if it is a face of the same family name.  Faces of one
     family therefore share the alias and differ in ``weight`` and ``style``."""
     entry = next((e for e in fm.fontManager.ttflist if e.fname == path), None)
@@ -536,7 +544,7 @@ def _face_css(faces):
 
 
 #: markup that asks for another face of the same family
-_STYLED = re.compile(r"<(b|strong|i|em)[\s>/]", re.IGNORECASE)
+_STYLED = re.compile(r"<(b|strong|i|em)[\s>/]|font-(?:weight|style)\s*:", re.IGNORECASE)
 
 
 def _family_faces(face):
@@ -604,15 +612,6 @@ def _math_font_for(value):
     face = {"alias": "mpl-math-" + hashlib.sha1(ident.encode()).hexdigest()[:12],
             "path": path, "weight": 400, "style": "normal"}
     return repr(face["alias"]), face
-
-
-def _style_math(ml):
-    """Set the math font on the <math> elements of *ml* (a rule in a style sheet would
-    not reach the probes of a measure request, a style attribute does)."""
-    family = _math_font()[0]
-    if family is None:
-        return ml
-    return re.sub(r"<math\b", f'<math style="font-family:{family}"', ml)
 
 
 def _font_spec(prop):
@@ -725,6 +724,151 @@ def _mathdefault_html(tex):
 
 
 _MATH_RE = re.compile(r"(?<!\\)\$(.+?)(?<!\\)\$", re.S)
+# A dollar-delimited expression in HTML data takes precedence over markup inside
+# it (e.g. $x<y$). Conversely, a tag or comment that starts before a dollar
+# consumes its attributes/content as HTML, not TeX. html5lib still does all tree
+# construction and error recovery; these tokens only find the MathText islands.
+_HTML_MATH_RE = re.compile(
+    r"(?P<comment><!--.*?(?:-->|$))"
+    r"|(?P<tag><(?P<closing>/)?(?P<name>[A-Za-z][\w:.-]*)(?=[\s/>])"
+    r"""(?:[^'"<>]|"[^"]*"|'[^']*')*>)"""
+    r"|(?P<tex>(?<!\\)\$(?P<expression>.+?)(?<!\\)\$)", re.S)
+
+
+def _math_markup(tex):
+    """Expand one MathText island into XHTML or MathML."""
+    if tex.lstrip().startswith("\\mathdefault{"):
+        return _mathdefault_html(tex.strip())
+    conv = config.tex_to_mathml or _default_tex_to_mathml
+    try:
+        ml = conv(tex)
+        if ml is None:
+            raise ValueError("the converter returned None")
+        root = ET.fromstring(ml)
+        if root.tag not in ("math", f"{{{_MATHML_NS}}}math"):
+            raise ValueError("the converter did not return a <math> element")
+    except Exception as e:
+        raise RuntimeError(f"cannot convert math {tex!r} to MathML: {e}") from e
+    return ET.tostring(root, encoding="unicode")
+
+
+def _expand_math(source, mode):
+    """Convert dollar math in text, not in HTML attributes, comments or native MathML."""
+    if mode == "plain":
+        out, pos = [], 0
+        for match in _MATH_RE.finditer(source):
+            out.append(escape(source[pos:match.start()].replace(r"\$", "$")))
+            out.append(_math_markup(match.group(1)))
+            pos = match.end()
+        out.append(escape(source[pos:].replace(r"\$", "$")))
+        return "".join(out)
+
+    out, pos, math_depth, raw_tag = [], 0, 0, None
+    for match in _HTML_MATH_RE.finditer(source):
+        data = source[pos:match.start()]
+        out.append(data if math_depth or raw_tag else data.replace(r"\$", "$"))
+        token = match.group()
+        if match.group("tag"):
+            name = match.group("name").lower()
+            closing = bool(match.group("closing"))
+            if raw_tag:
+                if closing and name == raw_tag:
+                    raw_tag = None
+            elif name == "math":
+                if closing:
+                    math_depth = max(0, math_depth - 1)
+                elif not token.endswith("/>"):
+                    math_depth += 1
+            elif not math_depth and not closing and name in ("script", "style", "textarea", "title"):
+                raw_tag = name
+            out.append(token)
+        elif match.group("tex") and not math_depth and not raw_tag:
+            # Text in HTML uses HTML entities, including expressions such as
+            # $x&lt;y$. In plain mode the TeX is passed through unmodified.
+            out.append(_math_markup(html.unescape(match.group("expression"))))
+        else:
+            out.append(token)
+        pos = match.end()
+    data = source[pos:]
+    out.append(data if math_depth or raw_tag else data.replace(r"\$", "$"))
+    return "".join(out)
+
+
+def _html_fragment(source):
+    """Parse HTML5 and serialize its fragment as namespace-correct XHTML/MathML.
+
+    Umbruch's intermediate SVG is XML; HTML void elements, named entities and
+    recoverable HTML tag nesting must be normalized before measuring or drawing.
+    """
+    if "<" not in source and "&" not in source:
+        return escape(source)
+    fragment = html5lib.parseFragment(source, treebuilder="dom", namespaceHTMLElements=False)
+
+    def normalize(parent, parent_ns):
+        for node in list(parent.childNodes):
+            if node.nodeType == Node.COMMENT_NODE:
+                parent.removeChild(node)
+            elif node.nodeType == Node.ELEMENT_NODE:
+                ns = node.namespaceURI or XHTML
+                if ns != parent_ns or node.hasAttribute("xmlns"):
+                    node.setAttribute("xmlns", ns)
+                # Foreign attributes such as xlink:href need a declaration in XML.
+                for attr in list(node.attributes.values()):
+                    if attr.prefix and attr.prefix not in ("xml", "xmlns") and attr.namespaceURI:
+                        node.setAttribute(f"xmlns:{attr.prefix}", attr.namespaceURI)
+                if ns == _MATHML_NS and node.localName == "math":
+                    family = _math_font()[0]
+                    if family is not None:
+                        style = node.getAttribute("style").rstrip(";")
+                        node.setAttribute("style", (style + ";" if style else "")
+                                          + f"font-family:{family}")
+                normalize(node, ns)
+
+    normalize(fragment, XHTML)
+    result = "".join(node.toxml() for node in fragment.childNodes)
+    _check_xml(result)
+    return result
+
+
+@functools.lru_cache(maxsize=512)
+def _html_lines(markup):
+    """Split at HTML line breaks, closing/reopening inline ancestors.
+
+    Umbruch's measure protocol only accepts single-line probes. Render the
+    same balanced line fragments we measure, so styling survives a <br> and
+    the line heights/baselines are derived from Umbruch rather than guessed.
+    MathML and other foreign elements are atomic.
+    """
+    if not re.search(r"<br(?:[\s/>])", markup):
+        return (markup,)
+    root = minidom.parseString(f'<div xmlns="{XHTML}">{markup}</div>').documentElement
+    lines, parts, stack = [], [], []
+
+    def walk(node):
+        if node.nodeType != Node.ELEMENT_NODE or node.namespaceURI != XHTML:
+            parts.append(node.toxml())
+        elif node.localName == "br":
+            parts.extend(end for _, end in reversed(stack))
+            lines.append("".join(parts))
+            parts[:] = [start for start, _ in stack]
+        elif not node.childNodes:
+            parts.append(node.toxml())
+        else:
+            start = node.cloneNode(deep=False).toxml()[:-2] + ">"
+            end = f"</{node.tagName}>"
+            parts.append(start)
+            stack.append((start, end))
+            for child in node.childNodes:
+                walk(child)
+            stack.pop()
+            parts.append(end)
+
+    for node in root.childNodes:
+        walk(node)
+    lines.append("".join(parts))
+    return tuple(lines)
+
+
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
@@ -831,51 +975,53 @@ class RendererUmbruch(RendererSVG):
     # -- text ---------------------------------------------------------------
 
     def _markup(self, s, ismath):
-        """Inline XHTML/MathML for *s*.  What umbruch cannot set is an error: there is
-        no quiet fallback to Matplotlib's own mathtext or usetex rendering."""
+        """Inline XHTML/MathML for *s*, shared by text measurement and painting."""
         if ismath == "TeX":
             raise NotImplementedError(
                 "text.usetex is not supported by the umbruch backend; use mathtext "
-                "($...$), which is converted to MathML, or rich()")
-        is_rich = s.startswith(RICH_MARK)
-        if is_rich:
-            s = s[1:]
-        esc = (lambda t: t) if is_rich else escape
-        if not ismath:
-            return esc(s)
-        conv = config.tex_to_mathml or _default_tex_to_mathml
-        out, pos = [], 0
-        for m in _MATH_RE.finditer(s):
-            if m.group(1).lstrip().startswith("\\mathdefault{"):
-                out.append(esc(s[pos:m.start()]).replace(r"\$", "$"))
-                out.append(_mathdefault_html(m.group(1).strip()))
-                pos = m.end()
-                continue
-            try:
-                ml = conv(m.group(1))
-            except Exception as e:  # a converter that cannot read this TeX
-                raise RuntimeError(f"cannot convert math {m.group(1)!r} to MathML: {e}") from e
-            if ml is None:
-                raise RuntimeError(f"cannot convert math {m.group(1)!r} to MathML: the "
-                                   "converter returned None")
-            out.append(esc(s[pos:m.start()]).replace(r"\$", "$"))
-            out.append(_style_math(ml))
-            pos = m.end()
-        out.append(esc(s[pos:]).replace(r"\$", "$"))
-        return "".join(out)
+                "($...$), which is converted to MathML, or HTML")
+        mode = config.text_mode
+        if mode not in ("html", "plain"):
+            raise ValueError(f"config.text_mode must be 'html' or 'plain', not {mode!r}")
+        if ismath:
+            return _html_fragment(_expand_math(s, mode))
+        return escape(s) if mode == "plain" else _html_fragment(s)
+
+    def _line_boxes(self, lines, font):
+        """(markup, width, ascent, line-box height, top) for each line."""
+        top = 0.0
+        boxes = []
+        for line in lines:
+            # Empty lines still occupy a line box in the base font.
+            probe = line or " "
+            w, _, _ = self.bridge.measure(probe, font)
+            asc, box_h = self.bridge.ascent(probe, font)
+            boxes.append((line, w if line else 0.0, asc, box_h, top))
+            top += box_h
+        return boxes
 
     def get_text_width_height_descent(self, s, prop, ismath):
-        return self.bridge.measure(self._markup(s, ismath), _font_spec(prop))
+        markup = self._markup(s, ismath)
+        font = _font_spec(prop)
+        lines = _html_lines(markup)
+        if len(lines) == 1:
+            return self.bridge.measure(markup, font)
+        boxes = self._line_boxes(lines, font)
+        # For a multiline block report the full line box, anchored at the
+        # first baseline. This also accounts for blank lines.
+        height = boxes[-1][3] + boxes[-1][4]
+        return max(box[1] for box in boxes), height, height - boxes[0][2]
 
     def draw_text(self, gc, x, y, s, prop, angle, ismath=False, mtext=None):
         markup = self._markup(s, ismath)
+        _check_xml(markup)
         font = _font_spec(prop)
         if font["face"]:
             self._fonts[font["face"]["alias"]] = font
         self._math = self._math or "<math" in markup
         self._styled = self._styled or bool(_STYLED.search(markup))
-        w, h, d = self.bridge.measure(markup, font)
-        asc, box_h = self.bridge.ascent(markup, font)
+        boxes = self._line_boxes(_html_lines(markup), font)
+        first_ascent = boxes[0][2]
         alpha = gc.get_alpha() if gc.get_forced_alpha() else gc.get_rgb()[3]
         # the same declarations as the probes of the measure op, plus paint
         pad = 0.25 * font["size"]
@@ -884,8 +1030,6 @@ class RendererUmbruch(RendererSVG):
                  f"{font['css']};color:{self._css_color(gc.get_rgb())}")
         if alpha != 1:
             style += f";opacity:{_fmt(alpha)}"
-        div = f'<div xmlns="{XHTML}" style="{style}">{markup}</div>'
-        _check_xml(markup)
         clip = self._get_clip_attrs(gc)
         wr = self.writer
         if clip:
@@ -894,12 +1038,16 @@ class RendererUmbruch(RendererSVG):
         if angle:
             tf += f" rotate({_fmt(-angle)})"
         wr.start("g", transform=tf)
-        # The box top is one ascent above the baseline origin.  The island is clipped
-        # to its box, so it gets a little room for overhanging glyphs.
-        wr.start("foreignObject", x=_fmt(-pad), y=_fmt(-asc - pad),
-                 width=_fmt(w + 2 * pad), height=_fmt(box_h + 2 * pad))
-        wr.raw(div)
-        wr.end("foreignObject", indent=False)
+        # Anchor the block at its first baseline. Each measured line gets its
+        # own island, with a little room for overhanging glyphs.
+        for line, w, _, box_h, top in boxes:
+            if not line:
+                continue
+            div = f'<div xmlns="{XHTML}" style={quoteattr(style)}>{line}</div>'
+            wr.start("foreignObject", x=_fmt(-pad), y=_fmt(top - first_ascent - pad),
+                     width=_fmt(w + 2 * pad), height=_fmt(box_h + 2 * pad))
+            wr.raw(div)
+            wr.end("foreignObject", indent=False)
         wr.end("g")
         if clip:
             wr.end("g")
